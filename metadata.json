@@ -1,0 +1,6 @@
+{
+  "name": "Brace",
+  "description": "Brace is a free, dark, minimal mobile fitness app with habit tracking, structured workouts, XP progression, and Atlas coaching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
