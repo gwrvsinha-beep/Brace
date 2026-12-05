@@ -1,17 +1,20 @@
-import { useState } from 'react';
-import { Bell, ChevronRight, Lock, RotateCcw, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronRight, Settings } from 'lucide-react';
 import { BadgeArtwork } from '../components/BadgeArtwork';
-import { EmptyStateCard } from '../components/ScreenStateBanner';
-import { notificationService } from '../services/notificationService';
+import { StreakCard } from '../components/StreakCard';
+import { WeeklySummaryCard } from '../components/WeeklySummaryWidget';
 import { useBraceStore } from '../store/useBraceStore';
-import type { AchievementItem, AtlasPersonality, UnitSystem } from '../types/brace';
+import type { AchievementItem } from '../types/brace';
 import {
-  computeHabitStreak,
-  getLevelForXp,
-  sumXpEvents,
-} from '../utils/xp';
-
-const PERSONALITIES: AtlasPersonality[] = ['Balanced', 'Tough', 'Gentle'];
+  cmToFeetInches,
+  formatHeightDisplay,
+  formatWeightDisplay,
+  kgToLbs,
+  validateImperialHeightInput,
+  validateMetricHeightInput,
+  validateWeightInput,
+} from '../utils/bodyStats';
+import { computeHabitStreak, getLevelForXp, sumXpEvents } from '../utils/xp';
 
 export function ProfileScreen() {
   const profile = useBraceStore((s) => s.profile);
@@ -19,21 +22,63 @@ export function ProfileScreen() {
   const completions = useBraceStore((s) => s.completions);
   const workoutSessions = useBraceStore((s) => s.workoutSessions);
   const xpEvents = useBraceStore((s) => s.xpEvents);
-  const setActiveSubView = useBraceStore((s) => s.setActiveSubView);
-  const updateProfilePatch = useBraceStore((s) => s.updateProfilePatch);
-  const setUnits = useBraceStore((s) => s.setUnits);
-  const setAtlasPersonality = useBraceStore((s) => s.setAtlasPersonality);
-  const updateReminders = useBraceStore((s) => s.updateReminders);
-  const soundEffectsEnabled = useBraceStore((s) => s.soundEffectsEnabled);
   const reduceMotion = useBraceStore((s) => s.reduceMotion);
-  const setSoundEffectsEnabled = useBraceStore((s) => s.setSoundEffectsEnabled);
-  const setReduceMotion = useBraceStore((s) => s.setReduceMotion);
-  const clearChat = useBraceStore((s) => s.clearChat);
-  const resetAllData = useBraceStore((s) => s.resetAllData);
+  const profileFocusTarget = useBraceStore((s) => s.profileFocusTarget);
+  const clearProfileFocusTarget = useBraceStore((s) => s.clearProfileFocusTarget);
+  const setActiveSubView = useBraceStore((s) => s.setActiveSubView);
+  const openSettings = useBraceStore((s) => s.openSettings);
+  const openXpHistory = useBraceStore((s) => s.openXpHistory);
+  const updateProfilePatch = useBraceStore((s) => s.updateProfilePatch);
+  const logWeightUpdate = useBraceStore((s) => s.logWeightUpdate);
+  const weightHistory = useBraceStore((s) => s.weightHistory);
 
-  const [confirmClearChat, setConfirmClearChat] = useState(false);
-  const [confirmResetData, setConfirmResetData] = useState(false);
-  const [notifFeedback, setNotifFeedback] = useState('');
+  const [showWeightHistory, setShowWeightHistory] = useState(false);
+  const [statsFeedback, setStatsFeedback] = useState('');
+  const [streakHighlighted, setStreakHighlighted] = useState(false);
+
+  const [weightDraft, setWeightDraft] = useState<string>(() =>
+    profile.units === 'metric'
+      ? String(profile.bodyStats.weightKg)
+      : String(kgToLbs(profile.bodyStats.weightKg))
+  );
+  const [heightCmDraft, setHeightCmDraft] = useState<string>(() =>
+    String(Math.round(profile.bodyStats.heightCm))
+  );
+  const [heightFtDraft, setHeightFtDraft] = useState<string>(() =>
+    String(cmToFeetInches(profile.bodyStats.heightCm).feet)
+  );
+  const [heightInDraft, setHeightInDraft] = useState<string>(() =>
+    String(cmToFeetInches(profile.bodyStats.heightCm).inches)
+  );
+
+  useEffect(() => {
+    setWeightDraft(
+      profile.units === 'metric'
+        ? String(profile.bodyStats.weightKg)
+        : String(kgToLbs(profile.bodyStats.weightKg))
+    );
+  }, [profile.units, profile.bodyStats.weightKg]);
+
+  useEffect(() => {
+    setHeightCmDraft(String(Math.round(profile.bodyStats.heightCm)));
+    const imp = cmToFeetInches(profile.bodyStats.heightCm);
+    setHeightFtDraft(String(imp.feet));
+    setHeightInDraft(String(imp.inches));
+  }, [profile.units, profile.bodyStats.heightCm]);
+
+  useEffect(() => {
+    if (profileFocusTarget !== 'streak') return;
+    setStreakHighlighted(true);
+    const el = document.getElementById('streak-card');
+    if (el) {
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    }
+    const timer = window.setTimeout(() => {
+      setStreakHighlighted(false);
+      clearProfileFocusTarget();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [profileFocusTarget, clearProfileFocusTarget, reduceMotion]);
 
   const totalXp = sumXpEvents(xpEvents);
   const levelInfo = getLevelForXp(totalXp);
@@ -46,17 +91,32 @@ export function ProfileScreen() {
     .slice(0, 2)
     .toUpperCase();
 
-  const weightDisplay =
-    profile.units === 'metric'
-      ? `${profile.bodyStats.weightKg} kg`
-      : `${Math.round(profile.bodyStats.weightKg * 2.20462)} lbs`;
+  const weightDisplay = formatWeightDisplay(profile.bodyStats.weightKg, profile.units);
+  const heightDisplay = formatHeightDisplay(profile.bodyStats.heightCm, profile.units);
 
-  const heightDisplay =
+  const weightValidation = validateWeightInput(weightDraft, profile.units);
+  const heightValidation =
     profile.units === 'metric'
-      ? `${profile.bodyStats.heightCm} cm`
-      : `${Math.floor(profile.bodyStats.heightCm / 30.48)}'${Math.round(
-          (profile.bodyStats.heightCm % 30.48) / 2.54
-        )}"`;
+      ? validateMetricHeightInput(heightCmDraft)
+      : validateImperialHeightInput(heightFtDraft, heightInDraft);
+
+  const handleSaveWeight = () => {
+    if (!weightValidation.valid || weightValidation.weightKg === undefined) return;
+    logWeightUpdate(weightValidation.weightKg);
+    setStatsFeedback(
+      `Saved weight (${formatWeightDisplay(weightValidation.weightKg, profile.units)}).`
+    );
+  };
+
+  const handleSaveHeight = () => {
+    if (!heightValidation.valid || heightValidation.heightCm === undefined) return;
+    updateProfilePatch({
+      bodyStats: { ...profile.bodyStats, heightCm: heightValidation.heightCm },
+    });
+    setStatsFeedback(
+      `Saved height (${formatHeightDisplay(heightValidation.heightCm, profile.units)}).`
+    );
+  };
 
   const achievements: AchievementItem[] = [
     {
@@ -89,402 +149,303 @@ export function ProfileScreen() {
     },
   ];
 
-  const handleEnableNotifications = async () => {
-    const perm = await notificationService.requestPermission();
-    updateReminders({ enabled: true });
-    if (perm === 'granted') {
-      notificationService.sendLocalNotification(
-        'Brace Reminders Active',
-        notificationService.getNextReminderSummary(profile.reminders)
-      );
-      setNotifFeedback('Local reminders enabled.');
-    } else if (perm === 'unsupported') {
-      setNotifFeedback('Browser notifications unavailable; in-app schedule saved.');
-    } else {
-      setNotifFeedback('Permission not granted; reminder times saved locally.');
-    }
-  };
-
-  const recentXp = [...xpEvents].reverse().slice(0, 12);
-
   return (
-    <div className="space-y-6">
-      {/* Header Profile Card */}
-      <section className="bg-[#1C1B1A] rounded-[24px] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#0B0B0B] border border-white/10 flex items-center justify-center text-xl font-bold text-white shrink-0">
-            {initials}
+    <div className="space-y-6" data-testid="profile-screen">
+      {/* 1. Header: Avatar, Name, Goal + clickable Total XP, Gear Settings button, Level badge row */}
+      <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-16 h-16 rounded-2xl bg-[#0B0B0B] border border-white/10 flex items-center justify-center text-xl font-bold text-white shrink-0">
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold tracking-tight text-white truncate">
+                {profile.name || 'Athlete'}
+              </h1>
+              <p className="text-sm text-[#8A8886] capitalize mt-0.5">
+                {profile.goal.replace(/_/g, ' ')}
+              </p>
+              <button
+                type="button"
+                data-testid="profile-total-xp-button"
+                onClick={() => openXpHistory('profile')}
+                className="text-sm text-white/90 hover:text-white underline-offset-4 hover:underline font-medium transition-colors tabular-nums mt-0.5 text-left"
+              >
+                {totalXp.toLocaleString()} Total XP
+              </button>
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">
-              {profile.name || 'Athlete'}
-            </h1>
-            <p className="text-sm text-[#8A8886] mt-0.5 tabular-nums">
-              {profile.goal.replace(/_/g, ' ')} · {totalXp.toLocaleString()} Total XP
-            </p>
-          </div>
+
+          <button
+            type="button"
+            data-testid="profile-settings-button"
+            onClick={() => openSettings()}
+            aria-label="Settings"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#1C1B1A] border border-white/10 flex items-center justify-center text-white hover:bg-white/10 transition-colors shrink-0"
+          >
+            <Settings className="w-5 h-5" aria-hidden="true" />
+          </button>
         </div>
 
         <button
           type="button"
           onClick={() => setActiveSubView('levels')}
-          className="min-h-[56px] px-4 py-2 rounded-2xl bg-[#0B0B0B] flex items-center gap-3 hover:bg-white/5 transition-colors self-start sm:self-auto"
+          className="w-full sm:w-auto min-h-[56px] px-4 py-2 rounded-2xl bg-[#0B0B0B] flex items-center justify-between sm:justify-start gap-3 hover:bg-white/5 transition-colors"
         >
-          <BadgeArtwork level={levelInfo.current} size="xs" smokeIntensity="light" />
-          <div className="text-left">
-            <p className="text-xs text-[#8A8886]">Level {levelInfo.current.level}</p>
-            <p className="text-sm font-semibold text-white">{levelInfo.current.name}</p>
+          <div className="flex items-center gap-3">
+            <BadgeArtwork level={levelInfo.current} size="xs" smokeIntensity="light" />
+            <div className="text-left">
+              <p className="text-xs text-[#8A8886]">Level {levelInfo.current.level}</p>
+              <p className="text-sm font-semibold text-white">{levelInfo.current.name}</p>
+            </div>
           </div>
           <ChevronRight className="w-4 h-4 text-[#8A8886]" aria-hidden="true" />
         </button>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Body Stats, Achievements, XP Log */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Body Stats & Goals */}
-          <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
-            <h2 className="text-lg font-bold text-white">Body Stats &amp; Targets</h2>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="bg-[#0B0B0B] rounded-2xl p-4">
-                <p className="text-xs text-[#8A8886]">Weight</p>
-                <p className="text-lg font-bold text-white tabular-nums mt-1">
-                  {weightDisplay}
-                </p>
-              </div>
-              <div className="bg-[#0B0B0B] rounded-2xl p-4">
-                <p className="text-xs text-[#8A8886]">Height</p>
-                <p className="text-lg font-bold text-white tabular-nums mt-1">
-                  {heightDisplay}
-                </p>
-              </div>
-              <div className="bg-[#0B0B0B] rounded-2xl p-4">
-                <p className="text-xs text-[#8A8886]">Weekly Goal</p>
-                <p className="text-lg font-bold text-white tabular-nums mt-1">
-                  {profile.daysPerWeek} days
-                </p>
-              </div>
-            </div>
+      {/* 2. Weekly Summary */}
+      <WeeklySummaryCard />
 
-            <div className="flex items-center gap-3 pt-1">
-              <label htmlFor="weight-adjust" className="text-xs text-[#8A8886] shrink-0">
-                Update weight (kg)
-              </label>
-              <input
-                id="weight-adjust"
-                type="number"
-                min={35}
-                max={250}
-                value={profile.bodyStats.weightKg}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val) && val > 0) {
-                    updateProfilePatch({
-                      bodyStats: { ...profile.bodyStats, weightKg: val },
-                    });
-                  }
-                }}
-                className="w-24 min-h-[40px] px-3 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10"
-              />
-            </div>
-          </section>
+      {/* 3. Current Streak */}
+      <StreakCard highlighted={streakHighlighted} />
 
-          {/* Achievements */}
-          <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
-            <h2 className="text-lg font-bold text-white">Achievements</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {achievements.map((ach) => (
-                <div
-                  key={ach.id}
-                  className="bg-[#0B0B0B] rounded-2xl p-4 flex flex-col justify-between gap-2"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-white">{ach.title}</p>
-                    <p className="text-xs text-[#8A8886] mt-0.5">{ach.description}</p>
-                  </div>
-                  <p
-                    className={`text-xs font-medium tabular-nums ${
-                      ach.unlocked ? 'text-[#3F8F77]' : 'text-[#8A8886]'
-                    }`}
-                  >
-                    {ach.unlocked ? 'Unlocked' : ach.progressLabel}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* XP History Log */}
-          <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white">XP History Log</h2>
-              <span className="text-xs text-[#8A8886] tabular-nums">
-                {xpEvents.length} events
-              </span>
-            </div>
-
-            {recentXp.length === 0 ? (
-              <EmptyStateCard
-                title="No XP logged yet"
-                description="Complete a daily habit or workout to record your first XP event."
-              />
-            ) : (
-              <div className="space-y-2">
-                {recentXp.map((evt) => (
-                  <div
-                    key={evt.id}
-                    className="bg-[#0B0B0B] rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-white truncate">
-                        {evt.label}
-                      </p>
-                      <p className="text-xs text-[#8A8886] tabular-nums mt-0.5">
-                        {evt.dateKey} · {evt.type.replace(/_/g, ' ')}
-                      </p>
-                    </div>
-                    <span className="text-sm font-semibold text-[#3F8F77] tabular-nums shrink-0">
-                      +{evt.amount} XP
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+      {/* 4. Body Stats & Targets */}
+      <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
+        <h2 className="text-lg font-bold text-white">Body Stats &amp; Targets</h2>
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="bg-[#0B0B0B] rounded-2xl p-3.5 sm:p-4" data-testid="profile-stat-weight">
+            <p className="text-xs text-[#8A8886]">Weight</p>
+            <p className="text-base sm:text-lg font-bold text-white tabular-nums whitespace-nowrap mt-1">
+              {weightDisplay}
+            </p>
+          </div>
+          <div className="bg-[#0B0B0B] rounded-2xl p-3.5 sm:p-4" data-testid="profile-stat-height">
+            <p className="text-xs text-[#8A8886]">Height</p>
+            <p className="text-base sm:text-lg font-bold text-white tabular-nums whitespace-nowrap mt-1">
+              {heightDisplay}
+            </p>
+          </div>
+          <div className="bg-[#0B0B0B] rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-[#8A8886]">Weekly Goal</p>
+            <p className="text-base sm:text-lg font-bold text-white tabular-nums whitespace-nowrap mt-1">
+              {profile.daysPerWeek} days
+            </p>
+          </div>
         </div>
 
-        {/* Right Column: Settings */}
-        <section className="lg:col-span-5 bg-[#1C1B1A] rounded-[24px] p-6 space-y-6 h-fit">
-          <h2 className="text-lg font-bold text-white">Settings</h2>
-
-          {/* Units */}
-          <div className="space-y-2">
-            <span className="text-xs font-medium text-[#8A8886]">Units</span>
-            <div className="grid grid-cols-2 gap-2">
-              {(['metric', 'imperial'] as UnitSystem[]).map((u) => {
-                const active = profile.units === u;
-                return (
-                  <button
-                    key={u}
-                    type="button"
-                    onClick={() => setUnits(u)}
-                    className={`min-h-[44px] rounded-2xl text-sm font-semibold transition-colors ${
-                      active
-                        ? 'bg-white text-[#0B0B0B]'
-                        : 'bg-[#0B0B0B] text-[#8A8886] hover:text-white'
-                    }`}
-                  >
-                    {u === 'metric' ? 'Metric (kg / cm)' : 'Imperial (lbs / in)'}
-                  </button>
-                );
-              })}
+        <div className="space-y-3 pt-1">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <label htmlFor="weight-adjust" className="text-xs text-[#8A8886] w-32 shrink-0">
+                Update weight ({profile.units === 'metric' ? 'kg' : 'lbs'})
+              </label>
+              <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                <div className="relative w-28">
+                  <input
+                    id="weight-adjust"
+                    data-testid="profile-weight-input"
+                    type="number"
+                    inputMode="decimal"
+                    step={profile.units === 'metric' ? '0.1' : '1'}
+                    value={weightDraft}
+                    onChange={(e) => {
+                      setWeightDraft(e.target.value);
+                      if (statsFeedback) setStatsFeedback('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveWeight();
+                    }}
+                    className="w-full min-h-[40px] pl-3 pr-10 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#8A8886]">
+                    {profile.units === 'metric' ? 'kg' : 'lbs'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="profile-weight-save"
+                  disabled={!weightValidation.valid}
+                  onClick={handleSaveWeight}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-white text-[#0B0B0B] text-xs font-semibold hover:bg-white/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Save
+                </button>
+              </div>
             </div>
+            {weightValidation.error && (
+              <p role="alert" className="text-xs text-amber-300">
+                {weightValidation.error}
+              </p>
+            )}
           </div>
 
-          {/* Atlas Personality */}
-          <div className="space-y-2">
-            <span className="text-xs font-medium text-[#8A8886]">Atlas Personality</span>
-            <div className="grid grid-cols-3 gap-2">
-              {PERSONALITIES.map((p) => {
-                const active = profile.atlasPersonality === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setAtlasPersonality(p)}
-                    className={`min-h-[44px] rounded-2xl text-xs font-semibold transition-colors ${
-                      active
-                        ? 'bg-white text-[#0B0B0B]'
-                        : 'bg-[#0B0B0B] text-[#8A8886] hover:text-white'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Reminders & Notifications */}
-          <div className="space-y-3 pt-2 border-t border-white/5">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-white">Local Reminders</span>
-              <button
-                type="button"
-                onClick={
-                  profile.reminders.enabled
-                    ? () => updateReminders({ enabled: false })
-                    : handleEnableNotifications
-                }
-                aria-pressed={profile.reminders.enabled}
-                className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors ${
-                  profile.reminders.enabled
-                    ? 'bg-[#3F8F77] text-white'
-                    : 'bg-[#0B0B0B] text-[#8A8886]'
-                }`}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                htmlFor={profile.units === 'metric' ? 'height-adjust-cm' : 'height-adjust-ft'}
+                className="text-xs text-[#8A8886] w-32 shrink-0"
               >
-                {profile.reminders.enabled ? 'On' : 'Off'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="habit-time" className="text-xs text-[#8A8886]">
-                  Habit time
-                </label>
-                <input
-                  id="habit-time"
-                  type="time"
-                  value={profile.reminders.habitReminderTime}
-                  onChange={(e) => updateReminders({ habitReminderTime: e.target.value })}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10"
-                />
+                Update height ({profile.units === 'metric' ? 'cm' : 'ft, in'})
+              </label>
+              <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                {profile.units === 'metric' ? (
+                  <div className="relative w-28">
+                    <input
+                      id="height-adjust-cm"
+                      data-testid="profile-height-cm-input"
+                      type="number"
+                      inputMode="decimal"
+                      step="1"
+                      value={heightCmDraft}
+                      onChange={(e) => {
+                        setHeightCmDraft(e.target.value);
+                        if (statsFeedback) setStatsFeedback('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveHeight();
+                      }}
+                      className="w-full min-h-[40px] pl-3 pr-9 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#8A8886]">
+                      cm
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-20">
+                      <input
+                        id="height-adjust-ft"
+                        data-testid="profile-height-ft-input"
+                        aria-label="Height feet"
+                        type="number"
+                        inputMode="numeric"
+                        step="1"
+                        value={heightFtDraft}
+                        onChange={(e) => {
+                          setHeightFtDraft(e.target.value);
+                          if (statsFeedback) setStatsFeedback('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSaveHeight();
+                        }}
+                        className="w-full min-h-[40px] pl-3 pr-7 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-[#8A8886]">
+                        ft
+                      </span>
+                    </div>
+                    <div className="relative w-20">
+                      <input
+                        id="height-adjust-in"
+                        data-testid="profile-height-in-input"
+                        aria-label="Height inches"
+                        type="number"
+                        inputMode="numeric"
+                        step="1"
+                        value={heightInDraft}
+                        onChange={(e) => {
+                          setHeightInDraft(e.target.value);
+                          if (statsFeedback) setStatsFeedback('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSaveHeight();
+                        }}
+                        className="w-full min-h-[40px] pl-3 pr-7 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-[#8A8886]">
+                        in
+                      </span>
+                    </div>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  data-testid="profile-height-save"
+                  disabled={!heightValidation.valid}
+                  onClick={handleSaveHeight}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-white text-[#0B0B0B] text-xs font-semibold hover:bg-white/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Save
+                </button>
               </div>
-              <div className="space-y-1">
-                <label htmlFor="streak-time" className="text-xs text-[#8A8886]">
-                  Streak alert
-                </label>
-                <input
-                  id="streak-time"
-                  type="time"
-                  value={profile.reminders.streakAtRiskTime}
-                  onChange={(e) => updateReminders({ streakAtRiskTime: e.target.value })}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0B0B] text-white text-sm tabular-nums border border-white/10"
-                />
-              </div>
             </div>
+            {heightValidation.error && (
+              <p role="alert" className="text-xs text-amber-300">
+                {heightValidation.error}
+              </p>
+            )}
+          </div>
 
+          {statsFeedback && (
+            <p className="text-xs text-[#3F8F77]" role="status">
+              {statsFeedback}
+            </p>
+          )}
+
+          <div className="pt-1 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={handleEnableNotifications}
-              className="w-full min-h-[44px] rounded-2xl bg-[#0B0B0B] text-white text-xs font-medium inline-flex items-center justify-center gap-2 hover:bg-white/10 transition-colors"
+              data-testid="weight-history-toggle"
+              onClick={() => setShowWeightHistory((v) => !v)}
+              className="text-xs text-[#8A8886] hover:text-white transition-colors tabular-nums"
             >
-              <Bell className="w-4 h-4 text-[#8A8886]" aria-hidden="true" />
-              <span>Test Reminder Notification</span>
+              Weight history ({weightHistory.length}{' '}
+              {weightHistory.length === 1 ? 'entry' : 'entries'})
             </button>
-            {notifFeedback && (
-              <p className="text-xs text-[#3F8F77]">{notifFeedback}</p>
-            )}
           </div>
 
-          {/* Sound effects & Reduce motion */}
-          <div className="space-y-3 pt-2 border-t border-white/5">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-white">Sound effects</span>
-              <button
-                type="button"
-                data-testid="toggle-sound-effects"
-                onClick={() => setSoundEffectsEnabled(!soundEffectsEnabled)}
-                aria-pressed={soundEffectsEnabled}
-                className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors ${
-                  soundEffectsEnabled
-                    ? 'bg-[#3F8F77] text-white'
-                    : 'bg-[#0B0B0B] text-[#8A8886]'
+          {showWeightHistory && (
+            <div
+              data-testid="weight-history-list"
+              className="bg-[#0B0B0B] rounded-2xl p-3 space-y-2 max-h-48 overflow-y-auto"
+            >
+              {weightHistory.length === 0 ? (
+                <p className="text-xs text-[#8A8886]">No weight updates logged yet.</p>
+              ) : (
+                [...weightHistory]
+                  .reverse()
+                  .slice(0, 10)
+                  .map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between text-xs tabular-nums"
+                    >
+                      <span className="text-[#8A8886]">{entry.dateKey}</span>
+                      <span className="text-white font-semibold">
+                        {formatWeightDisplay(entry.weightKg, profile.units)}
+                      </span>
+                    </div>
+                  ))
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 5. Achievements */}
+      <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
+        <h2 className="text-lg font-bold text-white">Achievements</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {achievements.map((ach) => (
+            <div
+              key={ach.id}
+              className="bg-[#0B0B0B] rounded-2xl p-4 flex flex-col justify-between gap-2"
+            >
+              <div>
+                <p className="text-sm font-semibold text-white">{ach.title}</p>
+                <p className="text-xs text-[#8A8886] mt-0.5">{ach.description}</p>
+              </div>
+              <p
+                className={`text-xs font-medium tabular-nums ${
+                  ach.unlocked ? 'text-[#3F8F77]' : 'text-[#8A8886]'
                 }`}
               >
-                {soundEffectsEnabled ? 'On' : 'Off'}
-              </button>
+                {ach.unlocked ? 'Unlocked' : ach.progressLabel}
+              </p>
             </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-white">Reduce motion</span>
-              <button
-                type="button"
-                data-testid="toggle-reduce-motion"
-                onClick={() => setReduceMotion(!reduceMotion)}
-                aria-pressed={reduceMotion}
-                className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors ${
-                  reduceMotion
-                    ? 'bg-[#3F8F77] text-white'
-                    : 'bg-[#0B0B0B] text-[#8A8886]'
-                }`}
-              >
-                {reduceMotion ? 'On' : 'Off'}
-              </button>
-            </div>
-          </div>
-
-          {/* Dark Mode Locked On */}
-          <div className="bg-[#0B0B0B] rounded-2xl px-4 py-3.5 flex items-center justify-between">
-            <span className="text-sm text-white">Appearance</span>
-            <span className="text-xs text-[#8A8886] inline-flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Dark mode locked on</span>
-            </span>
-          </div>
-
-          {/* Clear Chat & Reset Data */}
-          <div className="space-y-2.5 pt-2 border-t border-white/5">
-            {!confirmClearChat ? (
-              <button
-                type="button"
-                onClick={() => setConfirmClearChat(true)}
-                className="w-full min-h-[44px] rounded-2xl bg-[#0B0B0B] text-white text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-white/10 transition-colors"
-              >
-                <Trash2 className="w-4 h-4 text-[#8A8886]" aria-hidden="true" />
-                <span>Clear chat</span>
-              </button>
-            ) : (
-              <div className="bg-[#0B0B0B] rounded-2xl p-3.5 flex items-center justify-between gap-2">
-                <span className="text-xs text-white">Erase Atlas history?</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearChat(false)}
-                    className="min-h-[36px] px-3 rounded-xl bg-[#1C1B1A] text-xs text-[#8A8886]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearChat();
-                      setConfirmClearChat(false);
-                    }}
-                    className="min-h-[36px] px-3 rounded-xl bg-white text-[#0B0B0B] text-xs font-semibold"
-                  >
-                    Confirm
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {!confirmResetData ? (
-              <button
-                type="button"
-                onClick={() => setConfirmResetData(true)}
-                className="w-full min-h-[44px] rounded-2xl bg-[#0B0B0B] text-[#8A8886] text-sm font-medium inline-flex items-center justify-center gap-2 hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                <span>Reset data</span>
-              </button>
-            ) : (
-              <div className="bg-[#0B0B0B] rounded-2xl p-3.5 flex items-center justify-between gap-2">
-                <span className="text-xs text-white">Reset all local data?</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmResetData(false)}
-                    className="min-h-[36px] px-3 rounded-xl bg-[#1C1B1A] text-xs text-[#8A8886]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetAllData();
-                      setConfirmResetData(false);
-                    }}
-                    className="min-h-[36px] px-3 rounded-xl bg-white text-[#0B0B0B] text-xs font-semibold"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

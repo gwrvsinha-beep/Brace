@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'react';
+import { Check, Flag, Sparkles, Target, TrendingUp } from 'lucide-react';
 import { EmptyStateCard } from '../components/ScreenStateBanner';
 import { useBraceStore } from '../store/useBraceStore';
+import {
+  analyzeWeeklyTrainingAndPlateaus,
+  evaluateGoalPlanProgress,
+} from '../utils/atlasCoaching';
+import { formatWeightDisplay } from '../utils/bodyStats';
 import {
   computeHabitStreak,
   getLocalDateKey,
@@ -15,8 +21,17 @@ export function ProgressScreen() {
   const habits = useBraceStore((s) => s.habits);
   const completions = useBraceStore((s) => s.completions);
   const workoutSessions = useBraceStore((s) => s.workoutSessions);
+  const workoutLogs = useBraceStore((s) => s.workoutLogs);
   const xpEvents = useBraceStore((s) => s.xpEvents);
   const profile = useBraceStore((s) => s.profile);
+  const dailyCheckIns = useBraceStore((s) => s.dailyCheckIns);
+  const weightHistory = useBraceStore((s) => s.weightHistory);
+  const goalPlan = useBraceStore((s) => s.goalPlan);
+  const weeklyReports = useBraceStore((s) => s.weeklyReports);
+  const setActiveTab = useBraceStore((s) => s.setActiveTab);
+  const setAtlasDraftPrefill = useBraceStore((s) => s.setAtlasDraftPrefill);
+  const sendAtlasMessage = useBraceStore((s) => s.sendAtlasMessage);
+  const clearGoalPlan = useBraceStore((s) => s.clearGoalPlan);
 
   const [range, setRange] = useState<TimeRange>('4W');
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
@@ -24,8 +39,40 @@ export function ProgressScreen() {
   const todayKey = getLocalDateKey();
   const acceptedHabits = habits.filter((h) => h.accepted);
   const currentStreak = computeHabitStreak(completions, habits, todayKey);
+  const isRestrictedHealth = profile.ageRange === 'under_18' || Boolean(profile.healthCaution);
 
-  // Success rate over last 15 days (or active history)
+  const goalEvaluation = useMemo(
+    () =>
+      goalPlan
+        ? evaluateGoalPlanProgress(goalPlan, {
+            currentWeightKg: profile.bodyStats?.weightKg,
+            workoutSessions,
+            completions,
+            habits,
+            todayKey,
+          })
+        : null,
+    [goalPlan, profile.bodyStats?.weightKg, workoutSessions, completions, habits, todayKey]
+  );
+
+  const weeklyAnalysis = useMemo(
+    () =>
+      analyzeWeeklyTrainingAndPlateaus({
+        workoutLogs,
+        workoutSessions,
+        habits,
+        completions,
+        checkIns: dailyCheckIns,
+        weightHistory,
+        profile,
+        todayKey,
+      }),
+    [workoutLogs, workoutSessions, habits, completions, dailyCheckIns, weightHistory, profile, todayKey]
+  );
+
+  const latestReport = weeklyReports[0] ?? null;
+
+  // Success rate over last 14 days (or active history)
   const { goalsCompleted, goalsTotal, successRatePct, topCategory } = useMemo(() => {
     const windowDays = 14;
     const possible = Math.max(1, acceptedHabits.length * windowDays);
@@ -36,7 +83,7 @@ export function ProgressScreen() {
 
     const rate = acceptedHabits.length > 0 ? Math.min(100, Math.round((actualCompletions / possible) * 100)) : 0;
 
-    // Weekly + habit goals metric (e.g. 18/20 style)
+    // Weekly + habit goals metric
     const totalTarget = Math.max(1, acceptedHabits.length * 4 + profile.weeklyWorkoutTarget);
     const recentWorkouts = workoutSessions.filter((w) => w.dateKey >= shiftLocalDateKey(todayKey, -6)).length;
     const completedUnits = Math.min(
@@ -117,13 +164,229 @@ export function ProgressScreen() {
   const activePoint = coords[activeIdx];
   const lastPoint = coords[coords.length - 1];
 
+  const handleRunWeeklyReport = () => {
+    setActiveTab('atlas');
+    void sendAtlasMessage("Give me my weekly report, spot plateaus, and set next week's focus");
+  };
+
+  const handleOpenGoalInAtlas = () => {
+    setAtlasDraftPrefill(
+      isRestrictedHealth ? 'Help me build a 12-week strength goal plan' : 'I want to lose 6 kg'
+    );
+    setActiveTab('atlas');
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight text-white">Progress</h1>
         <p className="text-sm text-[#8A8886] mt-1">
-          Consistency metrics and weekly XP volume
+          Consistency metrics, 12-week checkpoints, and weekly Atlas reports
         </p>
+      </div>
+
+      {/* 12-Week Goal Plan & Weekly Report Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* 12-Week Goal Plan Card */}
+        <section
+          data-testid="progress-goal-plan-card"
+          className="lg:col-span-6 bg-[#1C1B1A] rounded-[24px] p-6 space-y-4 flex flex-col justify-between"
+        >
+          {goalPlan && goalEvaluation ? (
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-xs text-[#8A8886]">
+                    <Target className="w-3.5 h-3.5 text-[#3F8F77]" aria-hidden="true" />
+                    <span>12-Week Goal Plan · Week {goalEvaluation.currentWeek}/12</span>
+                  </div>
+                  <h2 className="text-lg font-bold text-white mt-1 truncate">{goalPlan.title}</h2>
+                </div>
+                <span className="px-2.5 py-1 rounded-xl bg-[#0B0B0B] text-xs font-semibold text-[#3F8F77] shrink-0">
+                  {goalEvaluation.paceLabel}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="w-full h-2.5 bg-[#0B0B0B] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#3F8F77] rounded-full transition-all duration-500"
+                    style={{ width: `${Math.max(4, Math.round(goalEvaluation.overallProgressRatio * 100))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-xs text-[#8A8886] tabular-nums">
+                  <span>
+                    {goalEvaluation.completedCount}/{goalEvaluation.totalCheckpoints} checkpoints
+                  </span>
+                  {goalPlan.startWeightKg !== undefined && goalPlan.targetWeightKg !== undefined && (
+                    <span className="text-white font-medium">
+                      {formatWeightDisplay(profile.bodyStats.weightKg, profile.units)} /{' '}
+                      {formatWeightDisplay(goalPlan.targetWeightKg, profile.units)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-xs text-[#8A8886] leading-relaxed">
+                {goalPlan.weeklyTargetSummary}
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {goalEvaluation.checkpoints.map((cp) => (
+                  <div
+                    key={cp.id}
+                    className={`rounded-2xl p-3 space-y-1 border ${
+                      cp.status === 'completed'
+                        ? 'bg-[#3F8F77]/15 border-[#3F8F77]/40'
+                        : cp.status === 'current'
+                        ? 'bg-[#0B0B0B] border-white/25'
+                        : 'bg-[#0B0B0B] border-white/5 opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-white">
+                        Week {cp.weekNumber}
+                      </span>
+                      {cp.completed && <Check className="w-3.5 h-3.5 text-[#3F8F77]" aria-hidden="true" />}
+                    </div>
+                    <p className="text-[11px] text-[#8A8886] leading-snug">{cp.targetMetricLabel}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={handleOpenGoalInAtlas}
+                  className="text-xs font-medium text-white hover:underline"
+                >
+                  Adjust plan with Atlas
+                </button>
+                <button
+                  type="button"
+                  onClick={clearGoalPlan}
+                  className="text-xs font-medium text-[#8A8886] hover:text-white"
+                >
+                  Clear goal
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-xs text-[#8A8886]">
+                <Target className="w-4 h-4 text-[#3F8F77]" aria-hidden="true" />
+                <span>12-Week Goal Plan</span>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Build checkpoints with Atlas</h2>
+                <p className="text-xs text-[#8A8886] mt-1 leading-relaxed">
+                  {isRestrictedHealth
+                    ? 'Set a 12-week strength or consistency goal and Atlas will build Week 3, 6, 9, and 12 checkpoints.'
+                    : 'Tell Atlas a goal like "I want to lose 6 kg" and it will map Week 3, 6, 9, and 12 checkpoints and track your pace.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="set-goal-plan-cta"
+                onClick={handleOpenGoalInAtlas}
+                className="w-full min-h-[44px] rounded-2xl bg-white text-[#0B0B0B] text-sm font-semibold hover:bg-white/90 transition-colors"
+              >
+                Set 12-week goal with Atlas
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Weekly Report & Next Week Focus Card */}
+        <section
+          data-testid="progress-weekly-report-card"
+          className="lg:col-span-6 bg-[#1C1B1A] rounded-[24px] p-6 space-y-4 flex flex-col justify-between"
+        >
+          {latestReport ? (
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-xs text-[#8A8886]">
+                    <TrendingUp className="w-3.5 h-3.5 text-[#3F8F77]" aria-hidden="true" />
+                    <span>
+                      Weekly Report · {latestReport.weekStartKey} to {latestReport.weekEndKey}
+                    </span>
+                  </div>
+                  <p className="text-sm text-white mt-2 leading-relaxed">{latestReport.summary}</p>
+                </div>
+              </div>
+
+              <div className="bg-[#0B0B0B] border border-[#3F8F77]/35 rounded-2xl p-4 space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3F8F77]">
+                  <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Next week&apos;s focus</span>
+                </div>
+                <p className="text-sm font-medium text-white leading-snug">
+                  {latestReport.nextWeekFocus}
+                </p>
+                {latestReport.suggestedAdjustment && (
+                  <p className="text-xs text-[#8A8886] mt-1">{latestReport.suggestedAdjustment}</p>
+                )}
+              </div>
+
+              {latestReport.plateaus.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#8A8886]">Plateaus spotted</p>
+                  <ul className="space-y-1 text-xs text-white/90 list-disc pl-4">
+                    {latestReport.plateaus.map((p, idx) => (
+                      <li key={idx}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <button
+                type="button"
+                data-testid="run-weekly-report-btn"
+                onClick={handleRunWeeklyReport}
+                className="w-full min-h-[42px] rounded-2xl bg-[#0B0B0B] text-white text-xs font-semibold hover:bg-white/10 transition-colors inline-flex items-center justify-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#3F8F77]" aria-hidden="true" />
+                <span>Refresh weekly report</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-xs text-[#8A8886]">
+                <TrendingUp className="w-4 h-4 text-[#3F8F77]" aria-hidden="true" />
+                <span>Weekly Report</span>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Spot plateaus &amp; set focus</h2>
+                <p className="text-xs text-[#8A8886] mt-1 leading-relaxed">
+                  This week: {weeklyAnalysis.workoutsCompleted}/{weeklyAnalysis.workoutsTarget}{' '}
+                  workouts · {weeklyAnalysis.habitCompletionPct}% habits
+                  {weeklyAnalysis.plateaus.length > 0
+                    ? ` · ${weeklyAnalysis.plateaus.length} potential plateau flagged`
+                    : ''}
+                  .
+                </p>
+              </div>
+              {weeklyAnalysis.plateaus.length > 0 && (
+                <div className="bg-[#0B0B0B] rounded-2xl p-3.5 space-y-1">
+                  <p className="text-[11px] font-semibold text-[#E5A93C]">Detected signal</p>
+                  <p className="text-xs text-white/90">
+                    {weeklyAnalysis.plateaus[0].exerciseName}:{' '}
+                    {weeklyAnalysis.plateaus[0].suggestion}
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                data-testid="run-weekly-report-btn"
+                onClick={handleRunWeeklyReport}
+                className="w-full min-h-[44px] rounded-2xl bg-white text-[#0B0B0B] text-sm font-semibold hover:bg-white/90 transition-colors"
+              >
+                Run weekly report
+              </button>
+            </div>
+          )}
+        </section>
       </div>
 
       {acceptedHabits.length === 0 && xpEvents.length === 0 ? (

@@ -25,9 +25,14 @@ const NAV_ITEMS: NavItem[] = [
 interface NavigationShellProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
+  hideMobileTabBar?: boolean;
 }
 
-export function NavigationShell({ activeTab, onSelectTab }: NavigationShellProps) {
+export function NavigationShell({
+  activeTab,
+  onSelectTab,
+  hideMobileTabBar = false,
+}: NavigationShellProps) {
   return (
     <>
       {/* Desktop Left Navigation Rail */}
@@ -36,8 +41,12 @@ export function NavigationShell({ activeTab, onSelectTab }: NavigationShellProps
         className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-white/5 bg-[#0B0B0B] px-4 py-8 justify-between"
       >
         <div>
-          <div className="px-3 mb-8">
-            <span className="text-xl font-bold tracking-tight text-white">Brace</span>
+          <div className="px-2 mb-7">
+            <img
+              src="/assets/aistudio/brace-logo-on-black_d711ea4a.png"
+              alt="BRACE"
+              className="h-9 w-auto object-contain object-left select-none brightness-[0.92] contrast-[1.35] mix-blend-lighten"
+            />
           </div>
           <nav className="flex flex-col gap-1.5">
             {NAV_ITEMS.map(({ id, label, Icon }) => {
@@ -71,10 +80,11 @@ export function NavigationShell({ activeTab, onSelectTab }: NavigationShellProps
       </aside>
 
       {/* Mobile Fixed Bottom Tab Bar (under 15% of 844px mobile viewport height) */}
-      <nav
-        aria-label="Bottom tabs"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B0B]/95 backdrop-blur-md border-t border-white/10"
-      >
+      {!hideMobileTabBar && (
+        <nav
+          aria-label="Bottom tabs"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B0B]/95 backdrop-blur-md border-t border-white/10"
+        >
         <div className="grid grid-cols-5 items-center h-16 max-w-lg mx-auto px-1">
           {NAV_ITEMS.map(({ id, label, Icon }) => {
             const isActive = activeTab === id;
@@ -94,7 +104,8 @@ export function NavigationShell({ activeTab, onSelectTab }: NavigationShellProps
             );
           })}
         </div>
-      </nav>
+        </nav>
+      )}
     </>
   );
 }

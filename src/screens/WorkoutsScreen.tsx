@@ -5,6 +5,7 @@ import {
   Clock,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Search,
   Sparkles,
@@ -12,18 +13,25 @@ import {
 import { motion } from 'motion/react';
 import { EmptyStateCard } from '../components/ScreenStateBanner';
 import { ActiveSplitSessionView } from '../components/splits/ActiveSplitSessionView';
-import { BrowseSplitsView } from '../components/splits/BrowseSplitsView';
 import { CustomSplitBuilder } from '../components/splits/CustomSplitBuilder';
-import { formatUnitLabel } from '../components/splits/ExerciseSwapModal';
-import { MySplitView } from '../components/splits/MySplitView';
-import { SplitPreviewView } from '../components/splits/SplitPreviewView';
-import { findSplitById } from '../services/splitService';
+import { EditSplitWithAtlasSheet } from '../components/splits/EditSplitWithAtlasSheet';
+import { SplitCard } from '../components/splits/SplitCard';
+import { SplitDetailScreen } from '../components/splits/SplitDetailScreen';
+import { SplitEditorScreen } from '../components/splits/SplitEditorScreen';
+import { TRAINING_SPLITS } from '../data/splits';
+import {
+  findSplitById,
+  recommendSplitForProfile,
+  resolveActiveWeekDays,
+} from '../services/splitService';
 import { workoutService } from '../services/workoutService';
 import { useBraceStore } from '../store/useBraceStore';
-import type { CustomSplit, Split, Workout, WorkoutCategory } from '../types/brace';
+import type { Split, WeekdayId, Workout, WorkoutCategory } from '../types/brace';
+import {
+  isCustomizedBuiltinSplit,
+  resolveEffectiveSplitList,
+} from '../utils/splitMetadata';
 import { getLocalDateKey, getWorkoutXpAmount } from '../utils/xp';
-
-type WorkoutsSegment = 'my_split' | 'browse_splits' | 'library';
 
 const CATEGORIES: Array<WorkoutCategory | 'All'> = [
   'All',
@@ -33,6 +41,16 @@ const CATEGORIES: Array<WorkoutCategory | 'All'> = [
   'HIIT',
   'Home',
 ];
+
+const DAY_FILTERS: Array<{ id: 'all' | 3 | 4 | 5 | 6; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 3, label: '3 days' },
+  { id: 4, label: '4 days' },
+  { id: 5, label: '5 days' },
+  { id: 6, label: '6 days' },
+];
+
+const DAY_GROUPS: Array<3 | 4 | 5 | 6> = [3, 4, 5, 6];
 
 function formatSeconds(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -60,22 +78,33 @@ export function WorkoutsScreen() {
   const weeklyOverrides = useBraceStore((s) => s.weeklyOverrides);
   const workoutLogs = useBraceStore((s) => s.workoutLogs);
   const exerciseSwaps = useBraceStore((s) => s.exerciseSwaps);
+
+  const workoutsSegment = useBraceStore((s) => s.workoutsSegment);
+  const workoutsDayFilter = useBraceStore((s) => s.workoutsDayFilter);
+  const splitDetailId = useBraceStore((s) => s.splitDetailId);
+  const editingSplitState = useBraceStore((s) => s.editingSplitState);
+  const atlasSplitSheetOpen = useBraceStore((s) => s.atlasSplitSheetOpen);
+  const builderModalState = useBraceStore((s) => s.builderModalState);
+
+  const setWorkoutsSegment = useBraceStore((s) => s.setWorkoutsSegment);
+  const setWorkoutsDayFilter = useBraceStore((s) => s.setWorkoutsDayFilter);
+  const openSplitDetail = useBraceStore((s) => s.openSplitDetail);
+  const closeSplitDetail = useBraceStore((s) => s.closeSplitDetail);
+  const openSplitEditor = useBraceStore((s) => s.openSplitEditor);
+  const closeSplitEditor = useBraceStore((s) => s.closeSplitEditor);
+  const setAtlasSplitSheetOpen = useBraceStore((s) => s.setAtlasSplitSheetOpen);
+  const openSplitBuilder = useBraceStore((s) => s.openSplitBuilder);
+  const closeSplitBuilder = useBraceStore((s) => s.closeSplitBuilder);
+
   const activateSplit = useBraceStore((s) => s.activateSplit);
   const skipSplitDay = useBraceStore((s) => s.skipSplitDay);
   const swapSplitDay = useBraceStore((s) => s.swapSplitDay);
   const swapSessionExercise = useBraceStore((s) => s.swapSessionExercise);
   const saveCustomSplit = useBraceStore((s) => s.saveCustomSplit);
-  const duplicateCustomSplit = useBraceStore((s) => s.duplicateCustomSplit);
-  const deleteCustomSplit = useBraceStore((s) => s.deleteCustomSplit);
-  const setActiveTab = useBraceStore((s) => s.setActiveTab);
-  const setAtlasDraftPrefill = useBraceStore((s) => s.setAtlasDraftPrefill);
-
-  const [segment, setSegment] = useState<WorkoutsSegment>('my_split');
-  const [previewSplit, setPreviewSplit] = useState<Split | null>(null);
-  const [builderState, setBuilderState] = useState<{
-    open: boolean;
-    editing: CustomSplit | null;
-  }>({ open: false, editing: null });
+  const resetSplitToOriginal = useBraceStore((s) => s.resetSplitToOriginal);
+  const markSplitProposalAppliedManually = useBraceStore(
+    (s) => s.markSplitProposalAppliedManually
+  );
 
   // Library state
   const [selectedCategory, setSelectedCategory] = useState<WorkoutCategory | 'All'>('All');
@@ -88,14 +117,64 @@ export function WorkoutsScreen() {
   const [restSecondsLeft, setRestSecondsLeft] = useState(0);
   const [restRunning, setRestRunning] = useState(false);
 
+  const customWorkouts = useBraceStore((s) => s.customWorkouts);
+  const deleteCustomWorkout = useBraceStore((s) => s.deleteCustomWorkout);
+  const dailyCheckIns = useBraceStore((s) => s.dailyCheckIns);
+
+  const todayKey = getLocalDateKey();
+  const todayCheckIn = dailyCheckIns.find((c) => c.dateKey === todayKey) ?? null;
+  const todayWeekdayId: WeekdayId = (
+    ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as WeekdayId[]
+  )[new Date().getDay()];
+
   const activeSplit = useMemo(
     () => findSplitById(activeSplitId, customSplits),
     [activeSplitId, customSplits]
   );
 
+  const activeTodayLabel = useMemo(() => {
+    if (!activeSplit) return undefined;
+    const todayDay = resolveActiveWeekDays({
+      split: activeSplit,
+      todayKey,
+      chosenWeekdays: weekdaySelectionBySplit[activeSplit.id],
+      weeklyOverrides,
+      workoutLogs,
+      splitStartDateKey,
+    }).find((d) => d.isToday);
+    if (!todayDay || todayDay.isRest || !todayDay.session) return 'Rest day';
+    return todayDay.session.name;
+  }, [
+    activeSplit,
+    todayKey,
+    weekdaySelectionBySplit,
+    weeklyOverrides,
+    workoutLogs,
+    splitStartDateKey,
+  ]);
+
+  const recommendedSplit = useMemo(
+    () => recommendSplitForProfile(profile, TRAINING_SPLITS),
+    [profile]
+  );
+
+  const { effectiveBuiltins, userSplits } = useMemo(
+    () => resolveEffectiveSplitList(customSplits),
+    [customSplits]
+  );
+
+  const detailSplit: Split | undefined = useMemo(
+    () => (splitDetailId ? findSplitById(splitDetailId, customSplits) : undefined),
+    [splitDetailId, customSplits]
+  );
+
   const activeWorkout: Workout | undefined = useMemo(
-    () => (activeWorkoutId ? workoutService.getWorkoutById(activeWorkoutId) : undefined),
-    [activeWorkoutId]
+    () =>
+      activeWorkoutId
+        ? customWorkouts.find((w) => w.id === activeWorkoutId) ??
+          workoutService.getWorkoutById(activeWorkoutId)
+        : undefined,
+    [activeWorkoutId, customWorkouts]
   );
 
   // Reset active library session state whenever a new workout opens
@@ -130,7 +209,12 @@ export function WorkoutsScreen() {
   const customPlan = useMemo(() => workoutService.buildCustomPlan(profile), [profile]);
 
   const filteredWorkouts = useMemo(() => {
-    const base = workoutService.getWorkoutsByCategory(selectedCategory);
+    const libraryBase = workoutService.getWorkoutsByCategory(selectedCategory);
+    const customBase =
+      selectedCategory === 'All'
+        ? customWorkouts
+        : customWorkouts.filter((w) => w.category === selectedCategory);
+    const base = [...customBase, ...libraryBase];
     const q = searchQuery.trim().toLowerCase();
     if (!q) return base;
     return base.filter(
@@ -139,21 +223,11 @@ export function WorkoutsScreen() {
         w.description.toLowerCase().includes(q) ||
         w.category.toLowerCase().includes(q)
     );
-  }, [selectedCategory, searchQuery]);
-
-  const handleAskAtlasForSplit = () => {
-    setAtlasDraftPrefill(
-      `Which training split should I run right now for my goal (${profile.goal.replace(
-        /_/g,
-        ' '
-      )}) on ${profile.daysPerWeek} days per week with ${profile.equipment.replace(/_/g, ' ')}?`
-    );
-    setActiveTab('atlas');
-  };
+  }, [selectedCategory, searchQuery, customWorkouts]);
 
   // 1. Summary Screen after completing a workout (Library or Split)
   if (lastCompletedSummary) {
-    const unitLabel = formatUnitLabel(profile.units);
+    const unitLabel = profile.units === 'metric' ? 'kg' : 'lbs';
     return (
       <motion.div
         initial={{ opacity: 0, y: 12 }}
@@ -229,6 +303,11 @@ export function WorkoutsScreen() {
         profile={profile}
         exerciseSwaps={exerciseSwaps}
         workoutLogs={workoutLogs}
+        dailyAdjustment={
+          activeSplitSession.weekday === todayWeekdayId
+            ? todayCheckIn?.adjustment ?? null
+            : null
+        }
         onSwapExercise={swapSessionExercise}
         onExit={exitWorkout}
         onComplete={completeSplitSession}
@@ -236,7 +315,7 @@ export function WorkoutsScreen() {
     );
   }
 
-  // 2B. Active Library Workout Screen (unchanged)
+  // 2B. Active Library Workout Screen
   if (activeWorkout) {
     const totalSets = activeWorkout.exercises.reduce((acc, ex) => acc + ex.sets, 0);
     const completedSets = Object.values(checkedSets).filter(Boolean).length;
@@ -408,54 +487,122 @@ export function WorkoutsScreen() {
     );
   }
 
-  // 3. Split Preview Screen
-  if (previewSplit) {
+  // 3. Full-screen Split Editor
+  if (editingSplitState) {
+    const baseOrId = editingSplitState.split.baseSplitId || editingSplitState.split.id;
+    const isBuiltinOriginalAvailable = TRAINING_SPLITS.some((b) => b.id === baseOrId);
+
     return (
-      <SplitPreviewView
-        split={previewSplit}
+      <SplitEditorScreen
+        initialSplit={editingSplitState.split}
         profile={profile}
-        savedWeekdays={weekdaySelectionBySplit[previewSplit.id]}
-        isActiveSplit={activeSplitId === previewSplit.id}
-        onBack={() => setPreviewSplit(null)}
-        onActivate={(splitId, chosenWeekdays) => {
-          activateSplit(splitId, chosenWeekdays);
-          setPreviewSplit(null);
-          setSegment('my_split');
+        isBuiltinOriginalAvailable={isBuiltinOriginalAvailable}
+        isFromAtlasDraft={Boolean(editingSplitState.fromAtlasProposal)}
+        onSave={(savedSplit, asNewCopy) => {
+          const activateNow = Boolean(
+            asNewCopy ||
+              activeSplitId === savedSplit.id ||
+              (savedSplit.baseSplitId && activeSplitId === savedSplit.baseSplitId)
+          );
+          saveCustomSplit(savedSplit, activateNow);
+          if (editingSplitState.fromAtlasProposal) {
+            markSplitProposalAppliedManually(
+              editingSplitState.fromAtlasProposal.splitId,
+              editingSplitState.fromAtlasProposal.messageId
+            );
+          }
+          closeSplitEditor();
+          openSplitDetail(savedSplit.id);
         }}
+        onResetToOriginal={(targetId) => {
+          resetSplitToOriginal(targetId);
+          closeSplitEditor();
+        }}
+        onClose={closeSplitEditor}
       />
     );
   }
 
-  // 4. Custom Split Builder Wizard
-  if (builderState.open) {
+  // 4. Custom Split Builder Wizard ("Create your own split")
+  if (builderModalState.open) {
     return (
       <CustomSplitBuilder
         profile={profile}
-        editingSplit={builderState.editing}
-        onCancel={() => setBuilderState({ open: false, editing: null })}
+        editingSplit={builderModalState.editing}
+        onCancel={closeSplitBuilder}
         onSaveAndActivate={(customSplit) => {
           saveCustomSplit(customSplit, true);
-          setBuilderState({ open: false, editing: null });
-          setSegment('my_split');
+          closeSplitBuilder();
+          openSplitDetail(customSplit.id);
         }}
       />
     );
   }
 
-  // 5. Main Workouts Page with Segmented Control
-  const todayKey = getLocalDateKey();
+  // 5. Split Detail Screen (+ Edit with Atlas Sheet)
+  if (detailSplit) {
+    const isDetailActive =
+      activeSplit?.id === detailSplit.id ||
+      Boolean(
+        activeSplitId &&
+          (detailSplit.id === activeSplitId ||
+            (detailSplit as { baseSplitId?: string }).baseSplitId === activeSplitId)
+      );
+    const isDetailRecommended =
+      detailSplit.id === recommendedSplit.id ||
+      (detailSplit as { baseSplitId?: string }).baseSplitId === recommendedSplit.id;
+
+    return (
+      <>
+        <SplitDetailScreen
+          split={detailSplit}
+          profile={profile}
+          isActiveSplit={isDetailActive}
+          isRecommended={isDetailRecommended}
+          todayKey={todayKey}
+          chosenWeekdays={weekdaySelectionBySplit[detailSplit.id]}
+          weeklyOverrides={weeklyOverrides}
+          workoutLogs={workoutLogs}
+          splitStartDateKey={splitStartDateKey}
+          exerciseSwaps={exerciseSwaps}
+          todayAdjustment={todayCheckIn?.adjustment ?? null}
+          onBack={closeSplitDetail}
+          onActivateSplit={(id) => activateSplit(id)}
+          onStartSession={startSplitSession}
+          onSkipDay={skipSplitDay}
+          onSwapDay={swapSplitDay}
+          onOpenEditor={(editable) => openSplitEditor(editable)}
+          onOpenAtlasEdit={() => setAtlasSplitSheetOpen(true)}
+        />
+
+        {atlasSplitSheetOpen && (
+          <EditSplitWithAtlasSheet
+            split={detailSplit}
+            onClose={() => setAtlasSplitSheetOpen(false)}
+            onOpenManualEditor={(editable, fromProposal) =>
+              openSplitEditor(editable, fromProposal)
+            }
+          />
+        )}
+      </>
+    );
+  }
+
+  // 6. Main Workouts Page
+  const visibleDayGroups =
+    workoutsDayFilter === 'all' ? DAY_GROUPS : DAY_GROUPS.filter((d) => d === workoutsDayFilter);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="workouts-screen">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-white">Workouts</h1>
           <p className="text-sm text-[#8A8886] mt-1">
-            Structured training splits and on-demand sessions
+            Pick a split. Tap to see the workouts.
           </p>
         </div>
 
-        {segment === 'library' && (
+        {workoutsSegment === 'library' && (
           <button
             type="button"
             onClick={() => setShowCustomPlan((v) => !v)}
@@ -467,31 +614,28 @@ export function WorkoutsScreen() {
         )}
       </div>
 
-      {/* Segmented Control: My Split | Browse Splits | Library */}
+      {/* Segmented Control: Splits | Library */}
       <div
-        className="bg-[#1C1B1A] rounded-2xl p-1.5 grid grid-cols-3 gap-1.5"
+        className="bg-[#1C1B1A] rounded-2xl p-1.5 grid grid-cols-2 gap-1.5"
         role="tablist"
         aria-label="Workouts view"
       >
         {(
           [
-            { id: 'my_split', label: 'My Split' },
-            { id: 'browse_splits', label: 'Browse Splits' },
+            { id: 'splits', label: 'Splits' },
             { id: 'library', label: 'Library' },
-          ] as Array<{ id: WorkoutsSegment; label: string }>
+          ] as Array<{ id: 'splits' | 'library'; label: string }>
         ).map((tab) => {
-          const active = segment === tab.id;
+          const active = workoutsSegment === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setSegment(tab.id)}
-              className={`min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-                active
-                  ? 'bg-white text-[#0B0B0B]'
-                  : 'text-[#8A8886] hover:text-white'
+              onClick={() => setWorkoutsSegment(tab.id)}
+              className={`min-h-[42px] px-3 rounded-xl text-sm font-semibold transition-colors ${
+                active ? 'bg-white text-[#0B0B0B]' : 'text-[#8A8886] hover:text-white'
               }`}
             >
               {tab.label}
@@ -500,47 +644,140 @@ export function WorkoutsScreen() {
         })}
       </div>
 
-      {/* SEGMENT 1: MY SPLIT */}
-      {segment === 'my_split' && (
-        <MySplitView
-          activeSplit={activeSplit}
-          customSplits={customSplits}
-          profile={profile}
-          todayKey={todayKey}
-          chosenWeekdays={activeSplit ? weekdaySelectionBySplit[activeSplit.id] : undefined}
-          weeklyOverrides={weeklyOverrides}
-          workoutLogs={workoutLogs}
-          splitStartDateKey={splitStartDateKey}
-          exerciseSwaps={exerciseSwaps}
-          onStartSession={startSplitSession}
-          onChangeSplit={() => setSegment('browse_splits')}
-          onCreateSplit={() => setBuilderState({ open: true, editing: null })}
-          onEditCustomSplit={(cs) => setBuilderState({ open: true, editing: cs })}
-          onDuplicateSplit={(id) => {
-            duplicateCustomSplit(id);
-          }}
-          onDeleteCustomSplit={deleteCustomSplit}
-          onActivateSplit={(id) => activateSplit(id)}
-          onSkipDay={skipSplitDay}
-          onSwapDay={swapSplitDay}
-          onSwapExercise={swapSessionExercise}
-          onAskAtlasForSplit={handleAskAtlasForSplit}
-        />
+      {/* SEGMENT 1: SPLITS */}
+      {workoutsSegment === 'splits' && (
+        <div className="space-y-6">
+          {/* 1. Featured Active Split ("Your split") */}
+          {activeSplit && (
+            <section className="space-y-2.5" aria-labelledby="your-split-heading">
+              <h2
+                id="your-split-heading"
+                className="text-xs font-semibold uppercase tracking-wider text-[#8A8886] px-1"
+              >
+                Your split
+              </h2>
+              <SplitCard
+                split={activeSplit}
+                isActive
+                featured
+                isCustomized={isCustomizedBuiltinSplit(activeSplit) || Boolean(activeSplit.isCustom)}
+                todayLabel={activeTodayLabel}
+                onOpen={(sp) => openSplitDetail(sp.id)}
+              />
+            </section>
+          )}
+
+          {/* 2. Day Filter Chips */}
+          <div
+            className="flex items-center gap-2 overflow-x-auto pb-1"
+            role="group"
+            aria-label="Filter splits by weekly days"
+          >
+            {DAY_FILTERS.map((f) => {
+              const active = workoutsDayFilter === f.id;
+              return (
+                <button
+                  key={String(f.id)}
+                  type="button"
+                  onClick={() => setWorkoutsDayFilter(f.id)}
+                  aria-pressed={active}
+                  className={`min-h-[40px] px-4 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors tabular-nums ${
+                    active
+                      ? 'bg-white text-[#0B0B0B]'
+                      : 'bg-[#1C1B1A] text-[#8A8886] hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 3. Your splits (only shown when user has edited or created custom splits) */}
+          {userSplits.length > 0 && (
+            <section className="space-y-3" aria-labelledby="user-splits-heading">
+              <h2
+                id="user-splits-heading"
+                className="text-xs font-semibold uppercase tracking-wider text-[#8A8886] px-1"
+              >
+                Your splits
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {userSplits
+                  .filter((sp) =>
+                    workoutsDayFilter === 'all' ? true : sp.daysPerWeek === workoutsDayFilter
+                  )
+                  .map((sp) => (
+                    <SplitCard
+                      key={`user_${sp.id}`}
+                      split={sp}
+                      isActive={activeSplit?.id === sp.id}
+                      isCustomized
+                      onOpen={(selected) => openSplitDetail(selected.id)}
+                    />
+                  ))}
+              </div>
+            </section>
+          )}
+
+          {/* 4. Main Day-Grouped List */}
+          <div className="space-y-6">
+            {visibleDayGroups.map((daysCount) => {
+              const splitsInGroup = effectiveBuiltins.filter((s) => s.daysPerWeek === daysCount);
+              if (splitsInGroup.length === 0) return null;
+              return (
+                <section key={daysCount} className="space-y-3">
+                  <h2 className="text-sm font-bold text-white px-1">
+                    {daysCount} days a week
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {splitsInGroup.map((sp) => {
+                      const isActive =
+                        activeSplit?.id === sp.id ||
+                        Boolean((sp as { baseSplitId?: string }).baseSplitId === activeSplit?.id);
+                      const isRec =
+                        sp.id === recommendedSplit.id ||
+                        (sp as { baseSplitId?: string }).baseSplitId === recommendedSplit.id;
+                      const isCust = isCustomizedBuiltinSplit(sp);
+                      return (
+                        <SplitCard
+                          key={sp.id}
+                          split={sp}
+                          isActive={isActive}
+                          isRecommended={isRec}
+                          isCustomized={isCust}
+                          onOpen={(selected) => openSplitDetail(selected.id)}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+
+          {/* 5. Create your own split dark card (no photo) */}
+          <button
+            type="button"
+            data-testid="create-own-split-card"
+            onClick={() => openSplitBuilder(null)}
+            className="w-full text-left bg-[#1C1B1A] hover:bg-[#22211F] border border-white/10 rounded-[24px] p-6 flex items-center justify-between gap-4 transition-colors"
+          >
+            <div>
+              <h2 className="text-lg font-bold text-white">Create your own split</h2>
+              <p className="text-xs text-[#8A8886] mt-1">
+                Pick your training days, target muscles, and custom exercise order.
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-2xl bg-[#0B0B0B] border border-white/10 flex items-center justify-center text-white shrink-0">
+              <Plus className="w-5 h-5" aria-hidden="true" />
+            </div>
+          </button>
+        </div>
       )}
 
-      {/* SEGMENT 2: BROWSE SPLITS */}
-      {segment === 'browse_splits' && (
-        <BrowseSplitsView
-          profile={profile}
-          activeSplitId={activeSplitId}
-          onPreviewSplit={(split) => setPreviewSplit(split)}
-          onCreateSplit={() => setBuilderState({ open: true, editing: null })}
-          onAskAtlasForSplit={handleAskAtlasForSplit}
-        />
-      )}
-
-      {/* SEGMENT 3: LIBRARY (Unchanged) */}
-      {segment === 'library' && (
+      {/* SEGMENT 2: LIBRARY (Preserved) */}
+      {workoutsSegment === 'library' && (
         <div className="space-y-6">
           {showCustomPlan && (
             <section className="bg-[#1C1B1A] rounded-[24px] p-6 space-y-4">
@@ -640,24 +877,34 @@ export function WorkoutsScreen() {
                     <div className="space-y-2">
                       <p className="text-xs text-[#8A8886] tabular-nums">
                         {w.category} · {w.durationMinutes} min · {w.difficulty} · +{xp} XP
+                        {w.editedByAtlas ? ' · Atlas' : ''}
                       </p>
                       <h2 className="text-lg font-bold text-white">{w.title}</h2>
-                      <p className="text-sm text-[#8A8886] leading-relaxed">
-                        {w.description}
-                      </p>
+                      <p className="text-sm text-[#8A8886] leading-relaxed">{w.description}</p>
                     </div>
 
                     <div className="flex items-center justify-between pt-2 border-t border-white/5">
                       <span className="text-xs text-[#8A8886] tabular-nums">
                         {w.exercises.length} exercises
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => startWorkout(w.id)}
-                        className="min-h-[44px] px-5 rounded-2xl bg-white text-[#0B0B0B] text-sm font-semibold hover:bg-white/90 transition-colors"
-                      >
-                        Start
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {w.isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => deleteCustomWorkout(w.id)}
+                            className="min-h-[40px] px-3 rounded-2xl bg-[#0B0B0B] text-[#8A8886] hover:text-white text-xs font-medium transition-colors"
+                          >
+                            Delete
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => startWorkout(w.id)}
+                          className="min-h-[44px] px-5 rounded-2xl bg-white text-[#0B0B0B] text-sm font-semibold hover:bg-white/90 transition-colors"
+                        >
+                          Start
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );

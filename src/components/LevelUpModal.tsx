@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { soundService } from '../services/soundService';
 import { useBraceStore } from '../store/useBraceStore';
-import { BadgeArtwork } from './BadgeArtwork';
+import { RotatableBadge } from './RotatableBadge';
 import { usePrefersReducedMotion } from './BadgeSmoke';
 
 export function LevelUpModal() {
@@ -31,7 +31,7 @@ export function LevelUpModal() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="level-up-title"
-          className="fixed inset-0 z-50 bg-[#0B0B0B]/95 backdrop-blur-md flex items-center justify-center p-6"
+          className="fixed inset-0 z-[95] bg-[#0B0B0B]/95 backdrop-blur-md flex items-center justify-center p-6"
         >
           <motion.div
             initial={disableMotion ? false : { opacity: 0, scale: 0.88, y: 16 }}
@@ -54,11 +54,12 @@ export function LevelUpModal() {
               }}
               className="relative mb-6"
             >
-              <BadgeArtwork
+              <RotatableBadge
                 level={pendingLevelUp.newLevel}
                 size="xl"
                 smokeIntensity="full"
                 smokeBurst
+                spinOnAppear
                 className="relative"
               />
             </motion.div>

@@ -1,6 +1,6 @@
-export type SoundEffectKind = 'habit' | 'workout' | 'levelUp';
+export type SoundEffectKind = 'habit' | 'workout' | 'levelUp' | 'whoosh';
 
-export const SOUND_ASSET_URLS: Record<SoundEffectKind, string> = {
+export const SOUND_ASSET_URLS: Partial<Record<SoundEffectKind, string>> = {
   habit: '/src/assets/sounds/habit-complete.mp3',
   workout: '/src/assets/sounds/workout-complete.mp3',
   levelUp: '/src/assets/sounds/level-up.mp3',

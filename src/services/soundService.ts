@@ -29,7 +29,7 @@ class SoundService {
   private unlockListenersAttached = false;
   private telemetry: SoundPlaybackTelemetry = {
     lastPlayedKind: null,
-    playCounts: { habit: 0, workout: 0, levelUp: 0 },
+    playCounts: { habit: 0, workout: 0, levelUp: 0, whoosh: 0 },
     blockedCount: 0,
     unlocked: false,
   };
@@ -53,7 +53,7 @@ class SoundService {
     this.gateState.lastPlayedAt = {};
     this.telemetry = {
       lastPlayedKind: null,
-      playCounts: { habit: 0, workout: 0, levelUp: 0 },
+      playCounts: { habit: 0, workout: 0, levelUp: 0, whoosh: 0 },
       blockedCount: 0,
       unlocked: this.telemetry.unlocked,
     };
@@ -77,6 +77,8 @@ class SoundService {
 
   private async preloadFile(kind: SoundEffectKind): Promise<void> {
     if (this.decodedBuffers[kind]) return;
+    const assetUrl = SOUND_ASSET_URLS[kind];
+    if (!assetUrl) return;
     if (this.loadingPromises[kind]) return this.loadingPromises[kind];
 
     const ctx = this.ensureContext();
@@ -84,7 +86,7 @@ class SoundService {
 
     const task = (async () => {
       try {
-        const res = await fetch(SOUND_ASSET_URLS[kind]);
+        const res = await fetch(assetUrl);
         if (!res.ok) return;
         const arr = await res.arrayBuffer();
         const decoded = await ctx.decodeAudioData(arr);
@@ -166,6 +168,36 @@ class SoundService {
     kind: SoundEffectKind
   ): void {
     const t0 = ctx.currentTime;
+
+    if (kind === 'whoosh') {
+      // Quiet, airy 0.24s bandpass-filtered whoosh tied to Sound effects toggle
+      const duration = 0.24;
+      const sampleCount = Math.floor(ctx.sampleRate * duration);
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = (Math.random() * 2 - 1) * 0.55;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 1.6;
+      filter.frequency.setValueAtTime(320, t0);
+      filter.frequency.exponentialRampToValueAtTime(1150, t0 + 0.11);
+      filter.frequency.exponentialRampToValueAtTime(420, t0 + duration);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.16, t0 + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+
+      noise.connect(filter).connect(gain).connect(destination);
+      noise.start(t0);
+      noise.stop(t0 + duration + 0.02);
+      return;
+    }
 
     if (kind === 'habit') {
       // Soft pop (0.06s) + gentle chime (~0.38s total)

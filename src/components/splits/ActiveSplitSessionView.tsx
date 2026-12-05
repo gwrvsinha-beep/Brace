@@ -16,6 +16,7 @@ import {
   parseTopRepTarget,
 } from '../../services/splitService';
 import type {
+  DailyWorkoutAdjustment,
   Exercise,
   ExerciseWorkoutLog,
   Session,
@@ -51,6 +52,7 @@ interface ActiveSplitSessionViewProps {
   profile: UserProfile;
   exerciseSwaps: Record<string, string>;
   workoutLogs: WorkoutLog[];
+  dailyAdjustment?: DailyWorkoutAdjustment | null;
   onSwapExercise: (sessionId: string, exerciseIndex: number, newExerciseId: string) => void;
   onExit: () => void;
   onComplete: (params: {
@@ -70,6 +72,7 @@ export function ActiveSplitSessionView({
   profile,
   exerciseSwaps,
   workoutLogs,
+  dailyAdjustment,
   onSwapExercise,
   onExit,
   onComplete,
@@ -226,7 +229,7 @@ export function ActiveSplitSessionView({
             <h1 className="text-2xl font-bold tracking-tight text-white truncate">
               {session.name}
             </h1>
-            <p className="text-xs text-[#8A8886] tabular-nums truncate">
+            <p className="text-xs text-[#8A8886] tabular-nums leading-snug">
               {splitName} · ~{estimatedMinutes} min · +{predictedXp} XP
             </p>
           </div>
@@ -239,6 +242,26 @@ export function ActiveSplitSessionView({
           </p>
         </div>
       </div>
+
+      {/* Daily Readiness Adjustment Banner */}
+      {dailyAdjustment && dailyAdjustment.mode !== 'normal' && (
+        <div
+          className="bg-[#1C1B1A] rounded-[24px] p-5 border border-white/10 space-y-1.5"
+          data-testid="session-adjustment-banner"
+        >
+          <p
+            className={`text-xs font-semibold ${
+              dailyAdjustment.mode === 'recovery' || dailyAdjustment.mode === 'lighter'
+                ? 'text-[#E5A93C]'
+                : 'text-[#3F8F77]'
+            }`}
+          >
+            Atlas Readiness · {dailyAdjustment.headline}
+          </p>
+          <p className="text-sm text-white leading-relaxed">{dailyAdjustment.atlasSummary}</p>
+          <p className="text-xs text-[#8A8886] leading-relaxed">{dailyAdjustment.guidance}</p>
+        </div>
+      )}
 
       {/* Rest Timer Bar */}
       <div className="bg-[#1C1B1A] rounded-[24px] p-5 flex flex-wrap items-center justify-between gap-4">

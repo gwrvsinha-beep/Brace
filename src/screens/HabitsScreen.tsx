@@ -45,7 +45,8 @@ export function HabitsScreen() {
     completions.filter((c) => c.dateKey === todayKey).map((c) => c.habitId)
   );
   const streak = computeHabitStreak(completions, habits, todayKey);
-  const acceptedHabits = habits.filter((h) => h.accepted);
+  const acceptedHabits = habits.filter((h) => h.accepted && !h.paused);
+  const pausedHabits = habits.filter((h) => h.accepted && h.paused);
 
   const atlasSuggestions = useMemo(
     () => habitService.getSuggestedAtlasHabits(profile, habits),
@@ -207,6 +208,7 @@ export function HabitsScreen() {
                         </p>
                         <p className="text-xs text-[#8A8886] mt-0.5 leading-snug">
                           {h.category} · {h.difficulty} (+{HABIT_XP[h.difficulty]} XP) · {h.trigger}
+                          {h.editedByAtlas ? ' · Atlas' : ''}
                         </p>
                       </div>
                     </motion.button>
@@ -232,6 +234,36 @@ export function HabitsScreen() {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {pausedHabits.length > 0 && (
+            <div className="pt-4 border-t border-white/5 space-y-3">
+              <h3 className="text-sm font-semibold text-[#8A8886]">
+                Paused Habits ({pausedHabits.length})
+              </h3>
+              <div className="space-y-2">
+                {pausedHabits.map((h) => (
+                  <div
+                    key={h.id}
+                    className="bg-[#0B0B0B] rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#8A8886] truncate">{h.title}</p>
+                      <p className="text-xs text-[#8A8886] mt-0.5">
+                        {h.category} · Paused{h.editedByAtlas ? ' · Atlas' : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateHabit(h.id, { paused: false })}
+                      className="min-h-[38px] px-3.5 rounded-xl bg-[#1C1B1A] text-white text-xs font-semibold hover:bg-white/10 transition-colors shrink-0"
+                    >
+                      Resume
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </section>

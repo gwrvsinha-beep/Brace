@@ -4,7 +4,7 @@ import {
   HABIT_XP,
   LEVEL_CURVE_CONFIG,
   WORKOUT_XP,
-} from '../config/xp.config';
+} from '../config/xp.config.ts';
 import type {
   Habit,
   HabitCompletionRecord,
@@ -197,6 +197,90 @@ export function computeHabitStreak(
   return streak;
 }
 
+function evaluateDailyAndStreakBonuses(params: {
+  allHabits: Habit[];
+  completionsAfterToggle: HabitCompletionRecord[];
+  existingEvents: XpEvent[];
+  dateKey: string;
+  nowIso: string;
+  streakBefore: number;
+}): {
+  events: XpEvent[];
+  bonusAwarded: number;
+  newStreak: number;
+  streakMilestoneReached: number | null;
+} {
+  const {
+    allHabits,
+    completionsAfterToggle,
+    existingEvents,
+    dateKey,
+    nowIso,
+    streakBefore,
+  } = params;
+
+  const events: XpEvent[] = [];
+  let bonusAwarded = 0;
+
+  const acceptedHabits = allHabits.filter((h) => h.accepted && !h.paused);
+  const completedTodayIds = new Set(
+    completionsAfterToggle
+      .filter((c) => c.dateKey === dateKey)
+      .map((c) => c.habitId)
+  );
+
+  const allCompletedToday =
+    acceptedHabits.length > 0 &&
+    acceptedHabits.every((h) => completedTodayIds.has(h.id));
+
+  const alreadyAwardedAllBonus = existingEvents.some(
+    (e) => e.type === 'all_habits_bonus' && e.dateKey === dateKey
+  );
+
+  if (allCompletedToday && !alreadyAwardedAllBonus) {
+    events.push({
+      id: `xp_all_habits_${dateKey}_${Date.now()}`,
+      type: 'all_habits_bonus',
+      label: 'All daily habits completed',
+      amount: BONUS_XP.allDailyHabitsCompleted,
+      timestamp: nowIso,
+      dateKey,
+    });
+    bonusAwarded += BONUS_XP.allDailyHabitsCompleted;
+  }
+
+  const newStreak = computeHabitStreak(completionsAfterToggle, allHabits, dateKey);
+  let streakMilestoneReached: number | null = null;
+
+  const milestoneBonus = BONUS_XP.streaks[newStreak];
+  if (milestoneBonus && newStreak > streakBefore) {
+    const milestoneRef = `streak_${newStreak}_${dateKey}`;
+    const alreadyAwardedMilestone = existingEvents.some(
+      (e) => e.type === 'streak_bonus' && e.referenceId === `streak_${newStreak}`
+    );
+    if (!alreadyAwardedMilestone) {
+      events.push({
+        id: `xp_${milestoneRef}_${Date.now()}`,
+        type: 'streak_bonus',
+        label: `${newStreak}-Day Streak Milestone`,
+        amount: milestoneBonus,
+        timestamp: nowIso,
+        dateKey,
+        referenceId: `streak_${newStreak}`,
+      });
+      bonusAwarded += milestoneBonus;
+      streakMilestoneReached = newStreak;
+    }
+  }
+
+  return {
+    events,
+    bonusAwarded,
+    newStreak,
+    streakMilestoneReached,
+  };
+}
+
 export function evaluateHabitCompletionXp(params: {
   habit: Habit;
   allHabits: Habit[];
@@ -234,63 +318,20 @@ export function evaluateHabitCompletionXp(params: {
     totalAwarded += baseXp;
   }
 
-  // Check if all accepted habits are now completed today
-  const acceptedHabits = allHabits.filter((h) => h.accepted);
-  const completedTodayIds = new Set(
-    completionsAfterToggle
-      .filter((c) => c.dateKey === dateKey)
-      .map((c) => c.habitId)
-  );
-
-  const allCompletedToday =
-    acceptedHabits.length > 0 &&
-    acceptedHabits.every((h) => completedTodayIds.has(h.id));
-
-  const alreadyAwardedAllBonus = existingEvents.some(
-    (e) => e.type === 'all_habits_bonus' && e.dateKey === dateKey
-  );
-
-  if (allCompletedToday && !alreadyAwardedAllBonus) {
-    events.push({
-      id: `xp_all_habits_${dateKey}_${Date.now()}`,
-      type: 'all_habits_bonus',
-      label: 'All daily habits completed',
-      amount: BONUS_XP.allDailyHabitsCompleted,
-      timestamp: nowIso,
-      dateKey,
-    });
-    totalAwarded += BONUS_XP.allDailyHabitsCompleted;
-  }
-
-  const newStreak = computeHabitStreak(completionsAfterToggle, allHabits, dateKey);
-  let streakMilestoneReached: number | null = null;
-
-  const milestoneBonus = BONUS_XP.streaks[newStreak];
-  if (milestoneBonus && newStreak > streakBefore) {
-    const milestoneRef = `streak_${newStreak}_${dateKey}`;
-    const alreadyAwardedMilestone = existingEvents.some(
-      (e) => e.type === 'streak_bonus' && e.referenceId === `streak_${newStreak}`
-    );
-    if (!alreadyAwardedMilestone) {
-      events.push({
-        id: `xp_${milestoneRef}_${Date.now()}`,
-        type: 'streak_bonus',
-        label: `${newStreak}-Day Streak Milestone`,
-        amount: milestoneBonus,
-        timestamp: nowIso,
-        dateKey,
-        referenceId: `streak_${newStreak}`,
-      });
-      totalAwarded += milestoneBonus;
-      streakMilestoneReached = newStreak;
-    }
-  }
+  const bonuses = evaluateDailyAndStreakBonuses({
+    allHabits,
+    completionsAfterToggle,
+    existingEvents,
+    dateKey,
+    nowIso,
+    streakBefore,
+  });
 
   return {
-    events,
-    totalAwarded,
-    newStreak,
-    streakMilestoneReached,
+    events: [...events, ...bonuses.events],
+    totalAwarded: totalAwarded + bonuses.bonusAwarded,
+    newStreak: bonuses.newStreak,
+    streakMilestoneReached: bonuses.streakMilestoneReached,
   };
 }
 

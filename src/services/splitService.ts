@@ -6,6 +6,7 @@ import { EXERCISE_LIBRARY } from '../data/exercises';
 import { RECOVERY_TIPS, TRAINING_SPLITS, WEEKDAYS_ORDERED } from '../data/splits';
 import type {
   CustomSplit,
+  DailyWorkoutAdjustment,
   EquipmentAccess,
   Exercise,
   ExerciseEquipment,
@@ -26,6 +27,7 @@ export interface ResolvedSessionExercise {
   sets: number;
   reps: string;
   restSeconds: number;
+  editedByAtlas?: boolean;
 }
 
 export interface WeeklyOverrideEntry {
@@ -166,6 +168,7 @@ export function buildSessionExercises(params: {
           sets: spec.sets,
           reps: spec.reps,
           restSeconds: spec.restSeconds,
+          ...(spec.editedByAtlas ? { editedByAtlas: true } : {}),
         };
       })
       .filter((x): x is ResolvedSessionExercise => x !== null);
@@ -275,6 +278,43 @@ export function buildSessionExercises(params: {
       restSeconds: scheme.restSeconds,
     };
   });
+}
+
+export function applyDailyAdjustmentToSession(
+  session: Session,
+  adjustment: DailyWorkoutAdjustment | null | undefined,
+  profile: UserProfile,
+  exerciseSwaps: Record<string, string> = {}
+): Session {
+  if (!adjustment || (adjustment.mode !== 'lighter' && adjustment.mode !== 'recovery')) {
+    return session;
+  }
+
+  const resolved = buildSessionExercises({
+    session,
+    profile,
+    exerciseSwaps,
+  });
+
+  const adjustedExercises = resolved.map((item) => {
+    const scaled = Math.round(item.sets * adjustment.setMultiplier);
+    const minFloor = adjustment.mode === 'recovery' ? 1 : item.sets >= 2 ? 2 : 1;
+    const cap = adjustment.maxSetsPerExercise ?? 8;
+    const nextSets = Math.min(cap, Math.max(minFloor, scaled));
+    return {
+      exerciseId: item.exercise.id,
+      sets: nextSets,
+      reps: item.reps,
+      restSeconds: Math.min(300, item.restSeconds + adjustment.extraRestSeconds),
+      editedByAtlas: true,
+    };
+  });
+
+  return {
+    ...session,
+    customExercises: adjustedExercises,
+    editedByAtlas: true,
+  };
 }
 
 export function getSwapAlternatives(params: {
@@ -639,6 +679,7 @@ export function findSplitById(
   if (!splitId) return undefined;
   return (
     customSplits.find((s) => s.id === splitId) ??
+    customSplits.find((s) => s.baseSplitId === splitId) ??
     TRAINING_SPLITS.find((s) => s.id === splitId)
   );
 }

@@ -16,7 +16,11 @@ export function FloatingXpToast() {
 
   return (
     <div
-      className="pointer-events-none fixed top-6 right-5 z-50 flex flex-col items-end gap-2"
+      className="pointer-events-none fixed z-[90] flex flex-col items-end gap-2"
+      style={{
+        top: 'calc(env(safe-area-inset-top, 0px) + 16px)',
+        right: 'calc(env(safe-area-inset-right, 0px) + 16px)',
+      }}
       aria-live="polite"
     >
       <AnimatePresence>

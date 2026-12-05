@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { motion } from 'motion/react';
 import { BadgeArtwork } from '../components/BadgeArtwork';
+import { RotatableBadge } from '../components/RotatableBadge';
 import { useBraceStore } from '../store/useBraceStore';
 import { LEVEL_DEFINITIONS, getLevelForXp, sumXpEvents } from '../utils/xp';
 
@@ -44,7 +45,12 @@ export function LevelsScreen() {
           transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
           className="mb-5"
         >
-          <BadgeArtwork level={levelInfo.current} size="xl" smokeIntensity="full" />
+          <RotatableBadge
+            level={levelInfo.current}
+            size="xl"
+            smokeIntensity="full"
+            showIdleHint
+          />
         </motion.div>
 
         <p className="text-xs font-medium text-[#8A8886]">

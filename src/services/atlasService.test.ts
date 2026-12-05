@@ -69,6 +69,22 @@ test('context block includes user data and rolling summary for >20 messages', ()
   assert.ok(formatted.includes('Jordan'));
   assert.ok(formatted.includes('4 days/week'));
   assert.ok(formatted.includes('dumbbells'));
+  assert.ok(formatted.includes('178 cm'));
+  assert.ok(formatted.includes('76 kg'));
+  assert.ok(!formatted.includes('Do NOT give calorie or weight targets'));
+
+  const minorCtx = atlasService.buildContextBlock({
+    profile: { ...sampleProfile, ageRange: 'under_18', healthCaution: true },
+    totalXp: 340,
+    currentStreak: 15,
+    habits: sampleHabits,
+    completions: [],
+    workoutSessions: [],
+    fullHistory: longHistory,
+    todayKey: '2026-11-28',
+  });
+  const minorFormatted = formatContextBlockForPrompt(minorCtx);
+  assert.ok(minorFormatted.includes('Do NOT give calorie or weight targets'));
 });
 
 test('buildConversationHistory slices last 20 valid messages with correct user/model roles', () => {
@@ -120,4 +136,153 @@ test('readAtlasSseStream accumulates deltas and throws on upstream error without
   });
 
   await assert.rejects(() => readAtlasSseStream(errStream), /API error/);
+});
+
+test('getDailyTip adapts wording to Tough, Gentle, and Balanced coaching tones', () => {
+  const toughTip = atlasService.getDailyTip({ ...sampleProfile, atlasPersonality: 'Tough' }, 15, 1, 3);
+  const gentleTip = atlasService.getDailyTip({ ...sampleProfile, atlasPersonality: 'Gentle' }, 15, 1, 3);
+  const balancedTip = atlasService.getDailyTip({ ...sampleProfile, atlasPersonality: 'Balanced' }, 15, 1, 3);
+
+  assert.notEqual(toughTip, gentleTip);
+  assert.notEqual(toughTip, balancedTip);
+  assert.ok(toughTip.toLowerCase().includes('do not coast'));
+  assert.ok(gentleTip.toLowerCase().includes('approachable'));
+});
+
+test('readAtlasSseStream flushes trailing partial line without trailing newline', async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"delta":"Ready for today"}'));
+      controller.close();
+    },
+  });
+
+  const reply = await readAtlasSseStream(stream);
+  assert.equal(reply, 'Ready for today');
+});
+
+test('buildContextBlock includes todayCheckIn, goalPlan, and weekly plateau analysis', () => {
+  const ctx = atlasService.buildContextBlock({
+    profile: sampleProfile,
+    totalXp: 340,
+    currentStreak: 5,
+    habits: sampleHabits,
+    completions: [],
+    workoutSessions: [],
+    workoutLogs: [
+      {
+        id: 'wl_1',
+        dateKey: '2026-11-24',
+        completedAt: '2026-11-24T10:00:00.000Z',
+        workoutId: 's1',
+        workoutTitle: 'Upper A',
+        durationSeconds: 2400,
+        totalVolume: 3000,
+        xpEarned: 60,
+        exercises: [
+          {
+            exerciseId: 'bench_press',
+            exerciseName: 'Barbell Bench Press',
+            sets: [{ setIndex: 0, weight: 80, reps: 8, completed: true }],
+          },
+        ],
+      },
+      {
+        id: 'wl_2',
+        dateKey: '2026-11-28',
+        completedAt: '2026-11-28T10:00:00.000Z',
+        workoutId: 's1',
+        workoutTitle: 'Upper A',
+        durationSeconds: 2400,
+        totalVolume: 3000,
+        xpEarned: 60,
+        exercises: [
+          {
+            exerciseId: 'bench_press',
+            exerciseName: 'Barbell Bench Press',
+            sets: [{ setIndex: 0, weight: 80, reps: 8, completed: true }],
+          },
+        ],
+      },
+    ],
+    dailyCheckIns: [
+      {
+        id: 'ci_1',
+        dateKey: '2026-11-28',
+        sleepQuality: 'poor',
+        sleepHours: 5,
+        soreness: 'high',
+        adjustment: {
+          mode: 'recovery',
+          setMultiplier: 0.5,
+          maxSetsPerExercise: 2,
+          extraRestSeconds: 30,
+          headline: 'Recovery mode · Half sets & RPE 6',
+          guidance: 'Cap sets.',
+          atlasSummary: 'Scaled down.',
+        },
+        recordedAt: '2026-11-28T07:00:00.000Z',
+      },
+    ],
+    goalPlan: {
+      id: 'gp_1',
+      title: 'Lose 6 kg in 12 weeks',
+      category: 'weight_loss',
+      startDateKey: '2026-11-21',
+      targetDateKey: '2027-02-13',
+      startWeightKg: 82,
+      targetWeightDeltaKg: -6,
+      targetWeightKg: 76,
+      weeklyTargetSummary: '0.5 kg/week',
+      checkpoints: [
+        {
+          id: 'cp_3',
+          weekNumber: 3,
+          targetDateKey: '2026-12-12',
+          title: 'Week 3',
+          targetWeightKg: 80.5,
+          targetMetricLabel: 'Target 80.5 kg',
+          completed: false,
+        },
+      ],
+      createdAt: '2026-11-21T08:00:00.000Z',
+      updatedAt: '2026-11-21T08:00:00.000Z',
+    },
+    fullHistory: [],
+    todayKey: '2026-11-28',
+  });
+
+  assert.equal(ctx.todayCheckIn?.adjustmentMode, 'recovery');
+  assert.equal(ctx.goalPlan?.title, 'Lose 6 kg in 12 weeks');
+  assert.equal(ctx.weeklyAnalysis?.plateaus.length, 1);
+  assert.equal(ctx.weeklyAnalysis?.plateaus[0]?.exerciseName, 'Barbell Bench Press');
+
+  const formatted = formatContextBlockForPrompt(ctx);
+  assert.ok(formatted.includes("Today's Morning Check-in"));
+  assert.ok(formatted.includes('Active 12-Week Goal Plan'));
+  assert.ok(formatted.includes('Barbell Bench Press'));
+});
+
+test('readAtlasSseStream ignores SSE comment heartbeats and buildConversationHistory skips malformed items', async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(': connected\n\n'));
+      controller.enqueue(encoder.encode(': ping\n\n'));
+      controller.enqueue(encoder.encode('data: {"delta":"All good"}\n\n'));
+      controller.enqueue(encoder.encode('data: {"done":true}\n\n'));
+      controller.close();
+    },
+  });
+
+  const reply = await readAtlasSseStream(stream);
+  assert.equal(reply, 'All good');
+
+  const mixed = [
+    { id: '1', role: 'user', content: undefined as unknown as string, timestamp: '2026-12-01', status: 'sent' },
+    { id: '2', role: 'atlas', content: 'Ready', timestamp: '2026-12-01', status: 'sent' },
+  ] as ChatMessage[];
+  const turns = atlasService.buildConversationHistory(mixed);
+  assert.deepEqual(turns, [{ role: 'model', text: 'Ready' }]);
 });
